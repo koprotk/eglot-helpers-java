@@ -986,7 +986,6 @@ short-circuits on the `file-readable-p' guard BEFORE incrementing
                       "jdk.*"
                       "sun.*"
                       "org.graalvm.*"]
-      :importOrder ["java" "javax" "org" "com"]
       :guessMethodArguments t
       :maxResults 0)
      :signatureHelp (:enabled t :description (:enabled t))
