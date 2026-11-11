@@ -1016,19 +1016,24 @@ short-circuits on the `file-readable-p' guard BEFORE incrementing
       :runtimes [(:name "JavaSE-21" :default t)])))
   "Static JDTLS :settings plist, mirroring the v1 configuration.")
 
-(defun eglot-helpers-java--apply-workspace-configuration ()
-  "Expose `eglot-helpers-java--jdtls-settings' to JDTLS via `workspace/configuration'.
+(defun eglot-helpers-java--workspace-configuration (server)
+  "Return `eglot-helpers-java--jdtls-settings' when SERVER manages Java, else nil.
 JDTLS pulls many settings (runtimes, inlay hints, format, completion,
 favouriteStaticMembers, importOrder…) at runtime via
 `workspace/configuration' requests, not only from
 `initializationOptions.settings' at startup.  Eglot answers those
-requests from `eglot-workspace-configuration', so we install the same
-plist buffer-locally in every Java buffer."
-  (setq-local eglot-workspace-configuration
-              eglot-helpers-java--jdtls-settings))
+requests from a temporary buffer that sees only the global value of
+`eglot-workspace-configuration' and dir-local variables, never a
+`setq-local' done in a mode hook, so this is installed as the global
+default.  A dir-local `eglot-workspace-configuration' (e.g. a per-project
+override) still takes precedence."
+  (when (cl-intersection '(java-mode java-ts-mode)
+                         (eglot--major-modes server))
+    eglot-helpers-java--jdtls-settings))
 
-(add-hook 'java-mode-hook    #'eglot-helpers-java--apply-workspace-configuration)
-(add-hook 'java-ts-mode-hook #'eglot-helpers-java--apply-workspace-configuration)
+(with-eval-after-load 'eglot
+  (setq-default eglot-workspace-configuration
+                #'eglot-helpers-java--workspace-configuration))
 
 (defun eglot-helpers-java--bundle-vector ()
   "Return a vector of installed JDTLS plugin JAR absolute paths."
