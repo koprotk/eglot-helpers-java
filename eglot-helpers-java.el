@@ -42,6 +42,7 @@
 ;; - `eglot-helpers-java-reload-bundles'        Hot-reload plugins (no restart)
 ;; - `eglot-helpers-java-restart-server'        Restart JDTLS
 ;; - `eglot-helpers-java-restart-server-clean'  Restart clearing OSGi cache
+;; - `eglot-helpers-java-prune-dead-servers'    Re-attach buffers bound to a dead server
 ;; - `eglot-helpers-java-wipe-workspace'        Delete corrupted workspace cache
 ;; - `eglot-helpers-java-flymake-branch-diagnostics' Branch-scoped diagnostics
 ;;
@@ -852,11 +853,46 @@ call the command."
     (message "No active Eglot server, or server reported no executeCommandProvider.")))
 
 ;;;###autoload
+(defun eglot-helpers-java-prune-dead-servers ()
+  "Drop dead Eglot servers and re-attach their buffers to a live one.
+A JDTLS that exits abnormally (e.g. code 3 when another JDTLS holds the
+workspace lock) stays in `eglot--servers-by-project' and keeps its
+buffers bound, so every request fails with \"not running\" even after a
+fresh server is started.  Return the number of buffers re-attached."
+  (interactive)
+  (let ((bufs nil))
+    (when (boundp 'eglot--servers-by-project)
+      (maphash
+       (lambda (proj servers)
+         (let ((dead (cl-remove-if #'jsonrpc-running-p servers)))
+           (when dead
+             (dolist (s dead)
+               (setq bufs (append (eglot--managed-buffers s) bufs)))
+             (puthash proj (cl-remove-if-not #'jsonrpc-running-p servers)
+                      eglot--servers-by-project))))
+       eglot--servers-by-project))
+    (setq bufs (cl-remove-duplicates (cl-remove-if-not #'buffer-live-p bufs)))
+    (dolist (b bufs)
+      (with-current-buffer b
+        (setq eglot--cached-server nil)
+        ;; Disabling the mode would send didClose to the dead server and
+        ;; signal; stub it out, the server is gone anyway.
+        (cl-letf (((symbol-function 'eglot--signal-textDocument/didClose)
+                   #'ignore))
+          (ignore-errors (eglot--managed-mode -1)))
+        (ignore-errors (eglot--maybe-activate-editing-mode))))
+    (when (called-interactively-p 'interactive)
+      (message "eglot-helpers-java: re-attached %d buffer(s) from dead server(s)."
+               (length bufs)))
+    (length bufs)))
+
+;;;###autoload
 (defun eglot-helpers-java-restart-server ()
   "Restart the JDTLS server for the current project.
 Required after `eglot-helpers-java-ensure-bundles' if the server was
 already running — JDTLS loads plugin bundles only at startup."
   (interactive)
+  (eglot-helpers-java-prune-dead-servers)
   (when (eglot-current-server)
     (eglot-shutdown (eglot-current-server) t))
   (eglot-ensure))
@@ -938,6 +974,7 @@ Use this when JDTLS fails to start with a corrupted-workspace error such as
      ((not (yes-or-no-p (format "Delete JDTLS workspace cache %s? " dir)))
       (message "Aborted."))
      (t
+      (eglot-helpers-java-prune-dead-servers)
       (when (eglot-current-server)
         (eglot-shutdown (eglot-current-server) t))
       (delete-directory dir t)
