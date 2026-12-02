@@ -1066,7 +1066,7 @@ default.  A dir-local `eglot-workspace-configuration' (e.g. a per-project
 override) still takes precedence."
   (when (cl-intersection '(java-mode java-ts-mode)
                          (eglot--major-modes server))
-    eglot-helpers-java--jdtls-settings))
+    (eglot-helpers-java--effective-settings)))
 
 (with-eval-after-load 'eglot
   (setq-default eglot-workspace-configuration
@@ -1091,6 +1091,36 @@ before falling back to `java' on `exec-path'."
                      (format "%s -version 2>&1" (shell-quote-argument java-bin)))))
         (when (string-match "version \"\\([0-9]+\\)" output)
           (string-to-number (match-string 1 output)))))))
+
+(defun eglot-helpers-java--runtime-entry ()
+  "Return a plist for the detected JVM, for use in java.configuration.runtimes.
+Respects JAVA_HOME; falls back to the `java' executable on `exec-path'.
+Returns nil when the Java major version cannot be determined."
+  (when-let* ((major (eglot-helpers-java--java-major-version))
+              (name  (format "JavaSE-%d" major)))
+    (if-let ((home (getenv "JAVA_HOME")))
+        (list :name name :path home :default t)
+      (list :name name :default t))))
+
+(defvar eglot-helpers-java--effective-settings-cache nil
+  "Cached result of `eglot-helpers-java--effective-settings'.
+Nil means the cache is cold.  Invalidated by restarting Emacs.")
+
+(defun eglot-helpers-java--effective-settings ()
+  "Like `eglot-helpers-java--jdtls-settings' but with runtimes auto-detected.
+The detected JRE replaces the static JavaSE-21 entry so that JDTLS can
+match the project's compiler-release target (e.g. Java 25) and fully
+index its source tree.  Result is memoized after the first call."
+  (or eglot-helpers-java--effective-settings-cache
+      (setq eglot-helpers-java--effective-settings-cache
+            (if-let ((entry (eglot-helpers-java--runtime-entry)))
+                (let* ((s    (copy-tree eglot-helpers-java--jdtls-settings))
+                       (java (plist-get s :java))
+                       (cfg  (plist-get java :configuration)))
+                  (setq cfg  (plist-put cfg :runtimes (vector entry))
+                        java (plist-put java :configuration cfg))
+                  (plist-put s :java java))
+              eglot-helpers-java--jdtls-settings))))
 
 (defun eglot-helpers-java--server-contact (_interactive)
   "Build the JDTLS server contact list with dynamic bundle paths and auto-Lombok.
@@ -1148,7 +1178,7 @@ are downloaded before JDTLS launches so they can be loaded at startup."
         :resolveAdditionalTextEditsSupport t
         :progressReportProvider          t)
        :bundles  ,bundles
-       :settings ,eglot-helpers-java--jdtls-settings))))
+       :settings ,(eglot-helpers-java--effective-settings))))
 
 (add-to-list 'eglot-server-programs
              '((java-mode java-ts-mode) . eglot-helpers-java--server-contact))
