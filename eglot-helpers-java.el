@@ -1178,7 +1178,7 @@ are downloaded before JDTLS launches so they can be loaded at startup."
         :resolveAdditionalTextEditsSupport t
         :progressReportProvider          t)
        :bundles  ,bundles
-       :settings ,(eglot-helpers-java--effective-settings))))
+       :settings ,(eglot-helpers-java--effective-settings)))))
 
 (add-to-list 'eglot-server-programs
              '((java-mode java-ts-mode) . eglot-helpers-java--server-contact))
